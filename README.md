@@ -9,6 +9,7 @@ A fast, offline-ready personal scheduler for the **2027 AMS 107th Annual Meeting
 ## ✨ Features
 
 - **⚡ Fast**: Instant full-text search across all 4,500+ presentation titles, abstracts, authors, and rooms.
+- **🤝 Joint Sessions**: Presentations in a joint session appear in the scope of each participating conference.
 - **🔒 Local Storage**: The schedule is saved in browser's local storage and can be backed up as a simple `my_schedule.json` file.
 - **🔗 Add by Link**: Paste any AMS Confex presentation or session URL / ID (e.g. `Paper/493311` or `Session/76055`) and the app gets needed information from the website automatically. This is helpful to adapt to last minute changes.
 - **📅 Multiple Export Options**: HTML, PDF, JSON, ICS calendar, AI prompt

@@ -170,7 +170,7 @@
         <div class="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto text-xl font-bold">!</div>
         <h3 class="mt-4 text-base font-semibold text-slate-900">Program Dataset Not Found</h3>
         <p class="mt-2 text-xs text-slate-500 leading-relaxed">
-          If you opened this HTML file directly via <code>file://</code>, browser security may block local file fetching. You can select <code>ams_program.json</code> manually:
+          If you opened this HTML file directly via <code>file://</code>, browser security may block local file fetching. Select <code>ams_program.json</code> below, or launch the app with <code>python3 app.py</code>. After the program loads, import schedule backups using Export → Import Schedule (JSON).
         </p>
         <div class="mt-4">
           <label class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-sm">
@@ -917,6 +917,7 @@
     let CURRENT_MODAL_SESSION_ID = null;
     let AUTHOR_ALIAS_MAP = {}; // Term -> Set of alias representations
     let CUSTOM_PAPERS = {}; // ID -> Custom paper object for late-breaking changes
+    let SESSION_CONFERENCES = new Map();
 
     // Explorer Modal State
     let CURRENT_EXPLORER_CONF_ID = null;
@@ -1010,7 +1011,9 @@
       try {
         const resp = await fetch('ams_program.json');
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        PROGRAM_DATA = await resp.json();
+        const data = await resp.json();
+        if (!isProgramDataset(data)) throw new Error('Invalid program dataset');
+        PROGRAM_DATA = data;
         onDataReady();
       } catch (err) {
         console.warn('Direct fetch ams_program.json failed:', err);
@@ -1019,26 +1022,36 @@
       }
     }
 
+    function isProgramDataset(data) {
+      return !!data && Array.isArray(data.conferences) &&
+        !!data.sessions && typeof data.sessions === 'object' && !Array.isArray(data.sessions) &&
+        !!data.papers && typeof data.papers === 'object' && !Array.isArray(data.papers);
+    }
+
     function loadDataFromFile(e) {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = (event) => {
         try {
-          PROGRAM_DATA = JSON.parse(event.target.result);
-          document.getElementById('errorView').classList.add('hidden');
+          const data = JSON.parse(event.target.result);
+          if (!isProgramDataset(data)) {
+            alert('This is not a program dataset. Select ams_program.json here. To import a schedule backup, first load the program, then use Export → Import Schedule (JSON).');
+            return;
+          }
+          PROGRAM_DATA = data;
           onDataReady();
         } catch (err) {
-          alert('Failed to parse JSON file: ' + err.message);
+          console.error('Failed to load program dataset:', err);
+          alert('Failed to load program dataset: ' + err.message);
+        } finally {
+          e.target.value = '';
         }
       };
       reader.readAsText(file);
     }
 
     function onDataReady() {
-      document.getElementById('loadingView').classList.add('hidden');
-      document.getElementById('appContent').classList.remove('hidden');
-      
       const meta = PROGRAM_DATA.metadata || {};
       let oralCount = 0;
       let posterCount = 0;
@@ -1061,6 +1074,7 @@
         PROGRAM_DATA.papers[cid] = CUSTOM_PAPERS[cid];
       }
 
+      buildSessionConferenceIndex();
       initEventSessions();
       normalizeUserSchedule();
       inferScopeFromUserSchedule();
@@ -1077,6 +1091,43 @@
       updateSearchScopeUI();
 
       switchView('setup');
+      document.getElementById('loadingView').classList.add('hidden');
+      document.getElementById('errorView').classList.add('hidden');
+      document.getElementById('appContent').classList.remove('hidden');
+    }
+
+    function buildSessionConferenceIndex() {
+      SESSION_CONFERENCES = new Map();
+      for (const conference of PROGRAM_DATA.conferences) {
+        for (const sessionId of conference.session_ids || []) {
+          const id = String(sessionId);
+          if (!SESSION_CONFERENCES.has(id)) SESSION_CONFERENCES.set(id, new Set());
+          SESSION_CONFERENCES.get(id).add(String(conference.id));
+        }
+      }
+    }
+
+    function getPaperConferenceIds(paper) {
+      const ids = new Set(SESSION_CONFERENCES.get(String(paper.session_id)) || []);
+      if (paper.conference_id) ids.add(String(paper.conference_id));
+      return ids;
+    }
+
+    function isPaperInSelectedConferences(paper) {
+      if (SELECTED_CONFERENCES.size === 0) return true;
+      const ids = getPaperConferenceIds(paper);
+      return ids.size === 0 || Array.from(ids).some(id => SELECTED_CONFERENCES.has(id));
+    }
+
+    function getConferencePaperCount(conference) {
+      const ids = new Set((conference.paper_ids || []).map(String));
+      for (const sessionId of conference.session_ids || []) {
+        const session = PROGRAM_DATA.sessions[sessionId];
+        for (const paperId of session?.paper_ids || []) {
+          if (!PROGRAM_DATA.papers[paperId]?.is_event) ids.add(String(paperId));
+        }
+      }
+      return ids.size;
     }
 
     // Convert sessions without individual talks (e.g. Keynotes, Awards Ceremony, Town Halls, Receptions)
@@ -1308,7 +1359,8 @@
               cid = PROGRAM_DATA.sessions[sid].conference_id;
             }
           }
-          if (cid) {
+          const paper = PROGRAM_DATA.papers && PROGRAM_DATA.papers[pid];
+          if (cid && !(paper && SELECTED_CONFERENCES.size > 0 && isPaperInSelectedConferences(paper))) {
             const cidStr = String(cid);
             if (!SELECTED_CONFERENCES.has(cidStr)) {
               SELECTED_CONFERENCES.add(cidStr);
@@ -1557,7 +1609,7 @@
       }
 
       // Auto-select conference & date if not already selected
-      if (p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) {
+      if (p.conference_id && !(SELECTED_CONFERENCES.size > 0 && isPaperInSelectedConferences(p))) {
         SELECTED_CONFERENCES.add(p.conference_id);
         initSetupConferenceTable();
       }
@@ -1691,7 +1743,7 @@
           
           <div class="flex items-center space-x-2 shrink-0 self-end sm:self-center text-xs">
             <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium text-[11px]">
-              ${(c.paper_ids || []).length} talks
+              ${getConferencePaperCount(c)} talks
             </span>
             <span class="hidden sm:inline px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[11px]">
               ${(c.session_ids || []).length} sess
@@ -1724,7 +1776,7 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.id = `abbrBtn_${c.id}`;
-        btn.title = `${c.title} (${(c.paper_ids || []).length} presentations, ${(c.session_ids || []).length} sessions)`;
+        btn.title = `${c.title} (${getConferencePaperCount(c)} presentations, ${(c.session_ids || []).length} sessions)`;
         btn.className = `px-2.5 py-1 text-xs rounded-lg border transition cursor-pointer select-none flex items-center space-x-1 ${
           isSelected 
             ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 font-bold shadow-2xs' 
@@ -1865,7 +1917,7 @@
                 <div class="flex items-center space-x-2 text-[11px] text-slate-500">
                   <span>${c.session_ids ? c.session_ids.length : 0} sessions</span>
                   <span>•</span>
-                  <span>${c.paper_ids ? c.paper_ids.length : 0} talks</span>
+                  <span>${getConferencePaperCount(c)} talks</span>
                 </div>
               </div>
             </div>
@@ -1907,7 +1959,7 @@
                 <div class="flex items-center space-x-2 text-[11px] text-slate-500">
                   <span>${c.session_ids ? c.session_ids.length : 0} sessions</span>
                   <span>•</span>
-                  <span>${c.paper_ids ? c.paper_ids.length : 0} talks</span>
+                  <span>${getConferencePaperCount(c)} talks</span>
                 </div>
               </div>
             </div>
@@ -1968,7 +2020,7 @@
 
       document.getElementById('explorerConfTitle').textContent = conf.title;
       document.getElementById('explorerConfCodeBadge').textContent = conf.code || 'CONF';
-      document.getElementById('explorerConfStatsBadge').textContent = `${(conf.session_ids || []).length} Sessions • ${(conf.paper_ids || []).length} Presentations`;
+      document.getElementById('explorerConfStatsBadge').textContent = `${(conf.session_ids || []).length} Sessions • ${getConferencePaperCount(conf)} Presentations`;
 
       updateExplorerConferenceButton();
       initExplorerDayFilters(conf);
@@ -2648,7 +2700,7 @@
         const p = PROGRAM_DATA.papers[pid];
         
         // Conference filter: respected in 'scope' mode, bypassed in 'global' mode
-        if (SEARCH_SCOPE === 'scope' && SELECTED_CONFERENCES.size > 0 && p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) {
+        if (SEARCH_SCOPE === 'scope' && !isPaperInSelectedConferences(p)) {
           continue;
         }
 
@@ -2743,10 +2795,12 @@
           if (SEARCH_SCOPE === 'scope' && allMeetingPapers.length > results.length) {
             const otherConfs = new Set();
             allMeetingPapers.forEach(p => {
-              if (p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) {
-                const confObj = PROGRAM_DATA.conferences.find(c => c.id === p.conference_id);
-                if (confObj) otherConfs.add(confObj.code || confObj.title);
-              }
+              getPaperConferenceIds(p).forEach(id => {
+                if (!SELECTED_CONFERENCES.has(id)) {
+                  const confObj = PROGRAM_DATA.conferences.find(c => String(c.id) === id);
+                  if (confObj) otherConfs.add(confObj.code || confObj.title);
+                }
+              });
             });
 
             noticeHtml += `
@@ -3365,7 +3419,7 @@
       for (const pid in PROGRAM_DATA.papers) {
         const p = PROGRAM_DATA.papers[pid];
         if (p.date !== dateStr) continue;
-        if (SELECTED_CONFERENCES.size > 0 && p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) continue;
+        if (!isPaperInSelectedConferences(p)) continue;
         if (p.start_time && p.start_time >= startTime && p.start_time < endTime) {
           count++;
         }
@@ -3638,7 +3692,7 @@
       for (const pid in PROGRAM_DATA.papers) {
         const p = PROGRAM_DATA.papers[pid];
         if (p.date !== dateStr) continue;
-        if (SELECTED_CONFERENCES.size > 0 && p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) continue;
+        if (!isPaperInSelectedConferences(p)) continue;
         if (p.start_time && p.start_time >= slotDef.start && p.start_time < slotDef.end) {
           if (query) {
             const str = `${p.title} ${p.presenter} ${p.authors} ${p.room} ${p.conference_code}`.toLowerCase();
@@ -4335,7 +4389,7 @@
       for (const pid in PROGRAM_DATA.papers) {
         const p = PROGRAM_DATA.papers[pid];
         if (p.withdrawn) continue;
-        if (SELECTED_CONFERENCES.size > 0 && p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) continue;
+        if (!isPaperInSelectedConferences(p)) continue;
         if (SELECTED_DAYS.size > 0 && !SELECTED_DAYS.has(p.date)) continue;
         if (!p.date || !p.start_time) continue;
 
@@ -5012,6 +5066,11 @@
     function importScheduleJSON(event) {
       const file = event.target.files[0];
       if (!file) return;
+      if (!isProgramDataset(PROGRAM_DATA)) {
+        alert('Load ams_program.json first, then import your schedule backup.');
+        event.target.value = '';
+        return;
+      }
       const reader = new FileReader();
       reader.onload = (e) => {
         try {
@@ -5176,7 +5235,7 @@
       const candidateList = [];
       for (const pid in PROGRAM_DATA.papers) {
         const p = PROGRAM_DATA.papers[pid];
-        if (SELECTED_CONFERENCES.size > 0 && p.conference_id && !SELECTED_CONFERENCES.has(p.conference_id)) continue;
+        if (!isPaperInSelectedConferences(p)) continue;
         if (SELECTED_DAYS.size > 0 && !SELECTED_DAYS.has(p.date)) continue;
         if (!p.date || !p.start_time) continue;
         candidateList.push(`- [ID: ${p.id}] ${p.date} ${p.start_time.slice(0,5)} Room ${p.room || 'TBD'}: "${p.title}" by ${p.presenter || 'Author'} (Conf: ${p.conference_code || ''}, Format: ${p.type || 'Oral'})`);
