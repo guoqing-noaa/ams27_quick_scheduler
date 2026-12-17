@@ -16,7 +16,7 @@ import ssl
 import sys
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Common Meteorology / Weather Topics for Pre-computed Tags
 TOPIC_RULES = {
@@ -342,7 +342,7 @@ def build_program_dataset(meeting_code="107ANNUAL", output_path="ams_program.jso
         "metadata": {
             "meeting_code": meeting_code,
             "meeting_title": f"AMS {meeting_code} Annual Meeting",
-            "extracted_at": datetime.utcnow().isoformat() + "Z",
+            "extracted_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "total_conferences": len(conferences),
             "total_sessions": len(sessions),
             "total_papers": len(papers),
